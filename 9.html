@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Bitcoin en Tiempo Real</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      font-family: sans-serif;
+      background-color: #111;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+    }
+
+    h1 {
+      font-size: 2.5em;
+      margin: 20px;
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .price-info {
+      font-size: 0.6em;
+    }
+
+    #price-diff.positive {
+      color: #07d300;
+    }
+
+    #price-diff.negative {
+      color: #ff3300;
+    }
+    #percent-diff.positive {
+      color: #07d300;
+    }
+    #percent-diff.negative {
+      color: #ff3300;
+    }
+
+    #btcChart {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+    }
+
+    #tracker {
+      margin: 10px;
+      font-size: 1.2em;
+      color: #f7931a;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <h1>
+    Bitcoin: $<span id="btc-price">0</span>
+    <span class="price-info">
+       <span id="price-diff" class="positive">+0.00</span> (<span id="percent-diff">0.00</span>%)
+    </span>
+  </h1>
+
+  <div id="tracker">
+    Precio máximo desde las 12:00 a.m.: $<span id="max-price">0</span>
+  </div>
+
+  <canvas id="btcChart"></canvas>
+
+  <script>
+    const btcPrice = document.getElementById("btc-price");
+    const maxPriceDisplay = document.getElementById("max-price");
+    const priceDiffDisplay = document.getElementById("price-diff");
+    const percentDiffDisplay = document.getElementById("percent-diff");
+    const canvas = document.getElementById("btcChart");
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight - 150;
+
+    const ctx = canvas.getContext("2d");
+
+    const chartData = {
+      labels: [],
+      datasets: [{
+        label: "BTC/USD",
+        data: [],
+        borderColor: "#f7931a",
+        backgroundColor: "rgba(247, 147, 26, 0.2)",
+        tension: 0.3
+      }]
+    };
+
+    const btcChart = new Chart(ctx, {
+      type: "line",
+      data: chartData,
+      options: {
+        responsive: false,
+        maintainAspectRatio: false,
+        scales: {
+          x: { display: false },
+          y: {
+            beginAtZero: false,
+            ticks: { color: "#fff", callback: value => "$" + value }
+          }
+        },
+        plugins: {
+          legend: { labels: { color: "#fff" } }
+        }
+      }
+    });
+
+    const ws = new WebSocket("wss://stream.binance.com:9443/ws/btcusdt@trade");
+
+    let maxPriceSinceMidnight = parseFloat(localStorage.getItem("btc_max_price")) || 0;
+    maxPriceDisplay.textContent = maxPriceSinceMidnight.toFixed(2);
+
+    function getMidnightTimestamp() {
+      const now = new Date();
+      now.setHours(0, 0, 0, 0);
+      return now.getTime();
+    }
+
+    function resetDailyDataIfNeeded() {
+      const lastReset = localStorage.getItem("btc_last_reset");
+      const today = new Date().toDateString();
+
+      if (lastReset !== today) {
+        maxPriceSinceMidnight = 0;
+        localStorage.setItem("btc_max_price", "0");
+        localStorage.setItem("btc_last_reset", today);
+        maxPriceDisplay.textContent = "0.00";
+      }
+    }
+
+    resetDailyDataIfNeeded();
+
+    ws.onmessage = (event) => {
+      const data = JSON.parse(event.data);
+      const price = parseFloat(data.p).toFixed(2);
+      const time = new Date().toLocaleTimeString();
+
+      btcPrice.textContent = price;
+
+      chartData.labels.push(time);
+      chartData.datasets[0].data.push(price);
+
+      if (chartData.labels.length > 50) {
+        chartData.labels.shift();
+        chartData.datasets[0].data.shift();
+      }
+
+      btcChart.update();
+
+      const now = Date.now();
+      const currentPrice = parseFloat(price);
+
+      // Calcular diferencia ANTES de actualizar el máximo
+      const rawDiff = currentPrice - maxPriceSinceMidnight;
+      const absDiff = Math.abs(rawDiff).toFixed(2);
+      const percent = maxPriceSinceMidnight > 0
+        ? ((rawDiff / maxPriceSinceMidnight) * 100).toFixed(2)
+        : "0.00";
+
+      if (rawDiff > 0) {
+        priceDiffDisplay.textContent = "+" + absDiff;
+        percentDiffDisplay.textContent = "+" + percent;
+        priceDiffDisplay.classList.add("positive");
+        priceDiffDisplay.classList.remove("negative");
+      } else if (rawDiff < 0) {
+        priceDiffDisplay.textContent = "-" + absDiff;
+        percentDiffDisplay.textContent = "-" + percent;
+        priceDiffDisplay.classList.add("negative");
+        priceDiffDisplay.classList.remove("positive");
+      } else {
+        priceDiffDisplay.textContent = "+0.00";
+        percentDiffDisplay.textContent = "0.00";
+        priceDiffDisplay.classList.remove("positive", "negative");
+      }
+
+      // Actualizar máximo si se supera
+      if (currentPrice > maxPriceSinceMidnight) {
+        maxPriceSinceMidnight = currentPrice;
+        maxPriceDisplay.textContent = maxPriceSinceMidnight.toFixed(2);
+        localStorage.setItem("btc_max_price", maxPriceSinceMidnight.toString());
+      }
+    };
+
+    window.addEventListener("resize", () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight - 150;
+      btcChart.resize();
+    });
+  </script>
+</body>
+</html>
